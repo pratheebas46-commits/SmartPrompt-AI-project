@@ -121,7 +121,7 @@ SmartPrompt AI is an intermediate-level Python AI/ML and data analytics platform
 
 =======
   Demo link=  "https://smartprompt-ai.ai.studio"
-               "http://localhost:3000/ "
+               
   Demo Link = "https://smartprompt-ai-frontend.onrender.com" (frontend)
                "https://smartprompt-ai-backend.onrender.com" (backend) 
 
