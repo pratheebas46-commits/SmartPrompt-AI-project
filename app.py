@@ -30,6 +30,8 @@ SECTIONS: list[str] = [
     "Smart Prompt Optimizer",
     "Prompt Quality Score",
     "AI Data Analysis",
+    "Statistical Analysis",
+    "Predictive & ML",
     "Anomaly Detection",
     "Self-Validation Results",
     "Interactive Visualizations",
@@ -799,6 +801,78 @@ def _page_analysis(client: SmartPromptAPIClient, health_data: dict[str, Any] | N
     st.subheader("Interactive Visualization")
     _render_plotly_viz(run.get("visualization"))
 
+    st.divider()
+    st.subheader("Natural Language Follow-Up Query & Business Insights")
+    nl_tab, ins_tab = st.tabs(["Natural Language Q&A (Follow-Up)", "AI-Powered Business Insights"])
+
+    with nl_tab:
+        nl_ctx = st.session_state.get("nl_query_context")
+        col_q, col_reset = st.columns([4, 1])
+        nl_q = col_q.text_input(
+            "Ask a natural-language question or follow-up",
+            placeholder="e.g., Which region has the lowest performance? / Now show top 5",
+            key="nl_followup_input",
+        )
+        if col_reset.button("Reset Context", key="nl_reset_ctx"):
+            st.session_state["nl_query_context"] = None
+            st.session_state["nl_query_last"] = None
+            st.rerun()
+
+        if st.button("Execute NL Query", key="nl_exec_btn", type="primary"):
+            if nl_q.strip():
+                with st.spinner("Executing schema-verified query..."):
+                    try:
+                        resp = client.run_nl_query(
+                            dataset_id=st.session_state["dataset_id"],
+                            question=nl_q.strip(),
+                            previous_context=nl_ctx,
+                            use_online_llm=online_ai,
+                        )
+                        nl_res = resp["result"]
+                        st.session_state["nl_query_context"] = nl_res.get("next_context")
+                        st.session_state["nl_query_last"] = nl_res
+                    except Exception as exc:
+                        _render_api_error(exc)
+
+        nl_last = st.session_state.get("nl_query_last")
+        if nl_last:
+            st.success(nl_last.get("direct_answer", ""))
+            st.caption(
+                f"Planner: {nl_last.get('planner_source')} · Follow-up inherited: {nl_last.get('used_followup_context')} · "
+                f"Validation: {nl_last.get('validation_report', {}).get('overall_status')}"
+            )
+            _render_plotly_viz(nl_last.get("visualization"))
+            tbl = nl_last.get("analysis_result", {}).get("result_table", [])
+            if tbl:
+                st.dataframe(pd.DataFrame(tbl), use_container_width=True, hide_index=True)
+
+    with ins_tab:
+        if st.button("Generate Evidence-Backed Business Insights", key="biz_ins_btn"):
+            with st.spinner("Computing business trends, segment gaps, and correlations..."):
+                try:
+                    resp = client.get_business_insights(
+                        dataset_id=st.session_state["dataset_id"],
+                        use_online_llm=online_ai,
+                    )
+                    st.session_state["business_insights_report"] = resp["insights_report"]
+                except Exception as exc:
+                    _render_api_error(exc)
+
+        rep = st.session_state.get("business_insights_report")
+        if rep:
+            if rep.get("ai_narrative"):
+                st.info(f"**AI Executive Narrative (Grounded):** {rep['ai_narrative']}")
+            for ins in rep.get("insights", []):
+                with st.container(border=True):
+                    st.markdown(f"**[{ins.get('category')}] {ins.get('title')}** (`{ins.get('impact')}` impact)")
+                    st.write(ins.get("finding", ""))
+                    metrics_txt = " · ".join(
+                        f"{m.get('label')}: `{m.get('value')}`" for m in ins.get("supporting_metrics", [])
+                    )
+                    if metrics_txt:
+                        st.caption(metrics_txt)
+                    st.markdown(f"*Recommendation:* {ins.get('recommendation', '')}")
+
 
 def _page_anomaly(client: SmartPromptAPIClient) -> None:
     st.header("ML-Based Anomaly Detection (Isolation Forest)")
@@ -931,18 +1005,71 @@ def _page_validation(client: SmartPromptAPIClient) -> None:
             except Exception as exc:
                 _render_api_error(exc)
 
+    st.divider()
+    st.subheader("Verify AI-Generated Answer Against Dataset")
+    ai_answer_input = st.text_area(
+        "Paste an AI narrative or summary to check numerical accuracy, column validity, and unsupported claims",
+        key="ai_answer_verify_input",
+        height=110,
+    )
+    if st.button("Validate AI Answer", key="ai_answer_verify_btn"):
+        if ai_answer_input.strip():
+            with st.spinner("Auditing claims against computed dataset values..."):
+                try:
+                    val_resp = client.validate_ai_answer(
+                        dataset_id=st.session_state["dataset_id"],
+                        ai_text=ai_answer_input.strip(),
+                    )
+                    st.session_state["ai_answer_validation"] = val_resp["validation"]
+                except Exception as exc:
+                    _render_api_error(exc)
+
+    ai_val = st.session_state.get("ai_answer_validation")
+    if ai_val:
+        st.markdown(f"**Overall Verdict:** `{ai_val.get('overall_status')}`")
+        c_v, c_u, c_i = st.columns(3)
+        with c_v:
+            st.markdown("**Verified Computed Facts**")
+            for item in ai_val.get("verified_facts", []):
+                st.success(item)
+        with c_u:
+            st.markdown("**Unsupported / Fabricated Claims**")
+            for item in ai_val.get("unsupported_claims", []):
+                st.error(item)
+        with c_i:
+            st.markdown("**AI Interpretations**")
+            for item in ai_val.get("ai_interpretations", []):
+                st.info(item)
+
 
 def _page_visualizations(client: SmartPromptAPIClient) -> None:
     st.header("Interactive Visualizations")
     if not _require_dataset():
         return
 
+    if st.button("Load Intelligent Chart Recommendations", key="viz_recs_btn"):
+        with st.spinner("Evaluating column types and analytical suitability..."):
+            try:
+                rec_resp = client.recommend_visualizations(dataset_id=st.session_state["dataset_id"])
+                st.session_state["viz_recommendations"] = rec_resp.get("recommendations", [])
+            except Exception as exc:
+                _render_api_error(exc)
+
+    recs = st.session_state.get("viz_recommendations", [])
+    if recs:
+        st.subheader("Recommended Visualizations & Rationale")
+        for rec in recs[:5]:
+            st.markdown(
+                f"- **{rec.get('chart_type')}** (`{rec.get('suitability_score')}%` fit) — {rec.get('title')}: "
+                f"{rec.get('rationale')}"
+            )
+
     run = st.session_state["analysis_run"]
     if run:
         col_sel, col_btn = st.columns([3, 1])
         chosen = col_sel.selectbox(
             "Switch Chart Type (re-renders via backend)",
-            options=["auto", "bar", "horizontal_bar", "line", "pie", "histogram", "scatter", "heatmap"],
+            options=["auto", "bar", "horizontal_bar", "line", "pie", "histogram", "scatter", "box", "heatmap"],
         )
         if col_btn.button("Update Chart"):
             prompt_text = run["prompt_optimization"].get("original_prompt") or st.session_state["user_prompt"]
@@ -971,6 +1098,111 @@ def _page_visualizations(client: SmartPromptAPIClient) -> None:
     if st.session_state["anomaly_result"] and st.session_state["anomaly_result"].get("visualization"):
         st.subheader("Anomaly Detection Scatter Plot")
         _render_plotly_viz(st.session_state["anomaly_result"]["visualization"])
+
+
+def _page_statistics(client: SmartPromptAPIClient) -> None:
+    st.header("Advanced Statistical Analysis")
+    if not _require_dataset():
+        return
+
+    prof = st.session_state["profile"]
+    cat_cols = prof.get("categorical_columns", [])
+    num_cols = prof.get("numerical_columns", [])
+    c1, c2 = st.columns(2)
+    grp = c1.selectbox("Group Column (optional)", options=["(Auto)"] + cat_cols)
+    met = c2.selectbox("Metric Column (optional)", options=["(Auto)"] + num_cols)
+
+    if st.button("Compute Statistical Report", type="primary"):
+        with st.spinner("Running descriptive stats, correlations, and hypothesis tests..."):
+            try:
+                res = client.run_advanced_statistics(
+                    dataset_id=st.session_state["dataset_id"],
+                    group_column=None if grp == "(Auto)" else grp,
+                    metric_column=None if met == "(Auto)" else met,
+                )
+                st.session_state["statistics_report"] = res["statistics"]
+            except Exception as exc:
+                _render_api_error(exc)
+
+    stats = st.session_state.get("statistics_report")
+    if not stats:
+        return
+
+    ht = stats.get("hypothesis_test")
+    if ht:
+        st.subheader(f"Hypothesis Test: {ht.get('test_name')}")
+        st.info(ht.get("interpretation", ""))
+    if stats.get("descriptive_stats"):
+        st.subheader("Descriptive Statistics & Outliers")
+        st.dataframe(pd.DataFrame(stats["descriptive_stats"]), use_container_width=True, hide_index=True)
+    if stats.get("correlation_pairs"):
+        st.subheader("Pearson & Spearman Correlation Significance")
+        st.dataframe(pd.DataFrame(stats["correlation_pairs"]), use_container_width=True, hide_index=True)
+    if stats.get("group_comparisons"):
+        st.subheader("Group-Wise Distribution Comparison")
+        st.dataframe(pd.DataFrame(stats["group_comparisons"]), use_container_width=True, hide_index=True)
+
+
+def _page_predictive(client: SmartPromptAPIClient) -> None:
+    st.header("Predictive Analytics & Forecasting (Scikit-learn)")
+    if not _require_dataset():
+        return
+
+    if st.button("Inspect Dataset ML Suitability"):
+        try:
+            st.session_state["ml_suitability"] = client.get_ml_suitability(
+                dataset_id=st.session_state["dataset_id"]
+            )["suitability"]
+        except Exception as exc:
+            _render_api_error(exc)
+
+    suit = st.session_state.get("ml_suitability")
+    if suit:
+        for w in suit.get("warnings", []):
+            st.warning(w)
+
+    prof = st.session_state["profile"]
+    c1, c2, c3 = st.columns(3)
+    task = c1.selectbox("Task Type", options=["regression", "classification", "forecasting"])
+    target_options = (
+        prof.get("numerical_columns", [])
+        if task in {"regression", "forecasting"}
+        else prof.get("categorical_columns", []) + prof.get("numerical_columns", [])
+    )
+    target = c2.selectbox("Target Variable", options=target_options or st.session_state["columns"])
+    horizon = c3.number_input("Forecast Horizon (months)", min_value=1, max_value=12, value=3)
+
+    if st.button("Train & Evaluate Model", type="primary"):
+        with st.spinner("Training Scikit-learn pipeline and computing holdout evaluation metrics..."):
+            try:
+                resp = client.run_predictive_model(
+                    dataset_id=st.session_state["dataset_id"],
+                    task_type=task,
+                    target_column=target,
+                    forecast_horizon=int(horizon),
+                )
+                st.session_state["ml_model_result"] = resp["model_result"]
+            except Exception as exc:
+                _render_api_error(exc)
+
+    res = st.session_state.get("ml_model_result")
+    if not res:
+        return
+    if res.get("status") != "completed":
+        st.warning(res.get("reason", "Dataset is not suitable for the selected model."))
+        return
+
+    st.success(res.get("explanation", ""))
+    st.json(res.get("metrics", {}))
+    if res.get("feature_importance"):
+        st.subheader("Feature Importance")
+        st.dataframe(pd.DataFrame(res["feature_importance"]), use_container_width=True, hide_index=True)
+    if res.get("actual_vs_predicted"):
+        st.subheader("Actual vs. Predicted Comparison")
+        st.dataframe(pd.DataFrame(res["actual_vs_predicted"]), use_container_width=True, hide_index=True)
+    if res.get("forecast"):
+        st.subheader("Future Horizon Forecast (95% CI)")
+        st.dataframe(pd.DataFrame(res["forecast"]), use_container_width=True, hide_index=True)
 
 
 def _page_history(client: SmartPromptAPIClient) -> None:
@@ -1317,6 +1549,10 @@ def main() -> None:
         _page_prompt_score(client)
     elif section == "AI Data Analysis":
         _page_analysis(client, health_data)
+    elif section == "Statistical Analysis":
+        _page_statistics(client)
+    elif section == "Predictive & ML":
+        _page_predictive(client)
     elif section == "Anomaly Detection":
         _page_anomaly(client)
     elif section == "Self-Validation Results":

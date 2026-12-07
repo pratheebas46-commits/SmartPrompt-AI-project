@@ -7,15 +7,29 @@ from fastapi.responses import Response
 
 from backend.routes.dependencies import get_analytics_service
 from backend.schemas.requests import (
+    AdvancedStatisticsRequest,
     AnalysisRunRequest,
     AnalysisValidateRequest,
     AnomalyDetectRequest,
+    BusinessInsightsRequest,
+    NaturalLanguageQueryRequest,
+    PredictiveModelRequest,
+    PredictiveSuitabilityRequest,
     ReportExportRequest,
+    ValidateAiAnswerRequest,
+    VisualizationRecommendRequest,
 )
 from backend.schemas.responses import (
+    AdvancedStatisticsResponse,
     AnalysisRunResponse,
     AnalysisValidateResponse,
     AnomalyDetectResponse,
+    BusinessInsightsResponse,
+    NaturalLanguageQueryResponse,
+    PredictiveModelResponse,
+    PredictiveSuitabilityResponse,
+    ValidateAiAnswerResponse,
+    VisualizationRecommendResponse,
 )
 from backend.services.analytics_service import AnalyticsService
 
@@ -79,3 +93,88 @@ def export_report_endpoint(
         media_type=media_type,
         headers={"Content-Disposition": f'attachment; filename="{filename}"'},
     )
+
+
+@router.post(
+    "/api/analysis/nl-query",
+    response_model=NaturalLanguageQueryResponse,
+    summary="Execute natural-language analytical query with follow-up context",
+)
+def nl_query_endpoint(
+    payload: NaturalLanguageQueryRequest,
+    service: AnalyticsService = Depends(get_analytics_service),
+) -> NaturalLanguageQueryResponse:
+    return NaturalLanguageQueryResponse(**service.run_nl_query(payload))
+
+
+@router.post(
+    "/api/analysis/insights",
+    response_model=BusinessInsightsResponse,
+    summary="Generate evidence-grounded business insights and actionable recommendations",
+)
+def business_insights_endpoint(
+    payload: BusinessInsightsRequest,
+    service: AnalyticsService = Depends(get_analytics_service),
+) -> BusinessInsightsResponse:
+    return BusinessInsightsResponse(**service.run_business_insights(payload))
+
+
+@router.post(
+    "/api/analysis/statistics",
+    response_model=AdvancedStatisticsResponse,
+    summary="Run descriptive statistics, correlations, group comparisons, and hypothesis tests",
+)
+def advanced_statistics_endpoint(
+    payload: AdvancedStatisticsRequest,
+    service: AnalyticsService = Depends(get_analytics_service),
+) -> AdvancedStatisticsResponse:
+    return AdvancedStatisticsResponse(**service.run_statistics(payload))
+
+
+@router.post(
+    "/api/ml/suitability",
+    response_model=PredictiveSuitabilityResponse,
+    summary="Inspect dataset suitability for regression, classification, and forecasting",
+)
+def ml_suitability_endpoint(
+    payload: PredictiveSuitabilityRequest,
+    service: AnalyticsService = Depends(get_analytics_service),
+) -> PredictiveSuitabilityResponse:
+    return PredictiveSuitabilityResponse(**service.check_ml_suitability(payload))
+
+
+@router.post(
+    "/api/ml/predict",
+    response_model=PredictiveModelResponse,
+    summary="Train and evaluate Scikit-learn regression, classification, or forecasting model",
+)
+def ml_predict_endpoint(
+    payload: PredictiveModelRequest,
+    service: AnalyticsService = Depends(get_analytics_service),
+) -> PredictiveModelResponse:
+    return PredictiveModelResponse(**service.run_predictive_model(payload))
+
+
+@router.post(
+    "/api/visualization/recommend",
+    response_model=VisualizationRecommendResponse,
+    summary="Recommend suitable Plotly visualizations with rationale and anti-misleading guidance",
+)
+def visualization_recommend_endpoint(
+    payload: VisualizationRecommendRequest,
+    service: AnalyticsService = Depends(get_analytics_service),
+) -> VisualizationRecommendResponse:
+    return VisualizationRecommendResponse(**service.recommend_dataset_visualizations(payload))
+
+
+@router.post(
+    "/api/analysis/validate-answer",
+    response_model=ValidateAiAnswerResponse,
+    summary="Verify AI-generated narrative answers against actual dataset computations",
+)
+def validate_ai_answer_endpoint(
+    payload: ValidateAiAnswerRequest,
+    service: AnalyticsService = Depends(get_analytics_service),
+) -> ValidateAiAnswerResponse:
+    return ValidateAiAnswerResponse(**service.validate_ai_text_answer(payload))
+

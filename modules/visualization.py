@@ -22,7 +22,7 @@ from modules.prompt_optimizer import AnalyticalTaskPlan
 logger = get_logger(__name__)
 
 SUPPORTED_CHART_TYPES: frozenset[str] = frozenset(
-    {"bar", "horizontal_bar", "line", "pie", "histogram", "scatter", "heatmap"}
+    {"bar", "horizontal_bar", "line", "pie", "histogram", "scatter", "box", "heatmap"}
 )
 
 
@@ -472,6 +472,12 @@ def generate_chart_for_analysis(
 
     if intent == AnalyticalIntent.DISTRIBUTION_ANALYSIS.value:
         col = summary.get("column", "Metric")
+        if df is not None and col in df.columns and chosen == "box":
+            return create_box_plot(
+                df=df,
+                y_column=col,
+                title=f"Distribution & Outliers of {col}",
+            )
         if df is not None and col in df.columns and chosen == "histogram":
             s = _safe_numeric(df, col).dropna()
             return create_histogram(
@@ -540,6 +546,14 @@ def generate_chart_for_analysis(
         group_col = summary.get("group_column")
         metric_col = summary.get("metric_column", "Value")
         agg = summary.get("aggregation", "sum")
+
+        if chosen == "box" and df is not None and metric_col in df.columns:
+            return create_box_plot(
+                df=df,
+                y_column=metric_col,
+                group_column=group_col if (group_col and group_col in df.columns) else None,
+                title=f"{metric_col} Distribution" + (f" by {group_col}" if group_col else ""),
+            )
 
         if group_col and group_col in table[0]:
             cats = [row.get(group_col) for row in table]
@@ -662,3 +676,174 @@ class VisualizationEngine:
             x_feature=x_feature,
             y_feature=y_feature,
         )
+
+    def recommend(
+        self,
+        df: pd.DataFrame,
+        profile: Any,
+        analysis_result: AnalysisResult | None = None,
+    ) -> list[dict[str, Any]]:
+        return recommend_visualizations(df=df, profile=profile, analysis_result=analysis_result)
+
+
+def create_box_plot(
+    df: pd.DataFrame,
+    metric_column: str,
+    group_column: str | None = None,
+    title: str | None = None,
+) -> VisualizationResult:
+    """Build a Plotly box plot showing median, quartiles (Q1/Q3), whiskers, and outliers."""
+    if df is None or df.empty or metric_column not in df.columns:
+        return VisualizationResult(
+            is_renderable=False,
+            chart_type="box",
+            title=title or f"Box Plot of {metric_column}",
+            figure=None,
+            reason=f"Metric column '{metric_column}' is unavailable or dataset is empty.",
+        )
+
+    num_series = _safe_numeric(df, metric_column)
+    valid_mask = num_series.notna()
+    if group_column and group_column in df.columns:
+        valid_mask = valid_mask & df[group_column].notna()
+        work = pd.DataFrame({group_column: df.loc[valid_mask, group_column].astype(str), metric_column: num_series.loc[valid_mask]})
+        if work.empty:
+            return VisualizationResult(
+                is_renderable=False,
+                chart_type="box",
+                title=title or f"{metric_column} by {group_column}",
+                figure=None,
+                reason="No valid paired values available for grouped box plot.",
+            )
+        top_groups = work[group_column].value_counts().head(12).index.tolist()
+        work = work[work[group_column].isin(top_groups)]
+        fig = go.Figure()
+        for grp in top_groups:
+            vals = work.loc[work[group_column] == grp, metric_column].tolist()
+            fig.add_trace(go.Box(y=vals, name=str(grp), boxmean="sd", marker_color="#1E3A8A"))
+        chart_title = title or f"Distribution & Outliers of {metric_column} by {group_column}"
+        _apply_common_layout(fig, title=chart_title, x_label=group_column, y_label=metric_column)
+        return VisualizationResult(
+            is_renderable=True,
+            chart_type="box",
+            title=chart_title,
+            figure=fig,
+            metadata={"groups_rendered": len(top_groups)},
+        )
+
+    vals = num_series.dropna().tolist()
+    if not vals:
+        return VisualizationResult(
+            is_renderable=False,
+            chart_type="box",
+            title=title or f"Box Plot of {metric_column}",
+            figure=None,
+            reason=f"No numeric values in '{metric_column}' for box plot.",
+        )
+    fig = go.Figure(go.Box(y=vals, name=metric_column, boxmean="sd", marker_color="#1E3A8A"))
+    chart_title = title or f"Distribution & Outliers of {metric_column}"
+    _apply_common_layout(fig, title=chart_title, x_label="", y_label=metric_column)
+    return VisualizationResult(is_renderable=True, chart_type="box", title=chart_title, figure=fig)
+
+
+def recommend_visualizations(
+    df: pd.DataFrame,
+    profile: Any,
+    analysis_result: AnalysisResult | None = None,
+) -> list[dict[str, Any]]:
+    """Recommend suitable visualizations with transparent rationales and anti-misleading warnings."""
+    num_cols = list(getattr(profile, "numerical_columns", []) or [])
+    cat_cols = list(getattr(profile, "categorical_columns", []) or [])
+    dt_cols = list(getattr(profile, "datetime_columns", []) or [])
+    recs: list[dict[str, Any]] = []
+
+    if analysis_result is not None and analysis_result.status == "completed" and analysis_result.result_table:
+        primary = select_chart_type(analysis_result=analysis_result, df=df)
+        warnings: list[str] = []
+        if len(analysis_result.result_table) > 7:
+            warnings.append(
+                f"Avoid pie chart: {len(analysis_result.result_table)} categories exceed readable slice limits."
+            )
+        recs.append(
+            {
+                "chart_type": primary,
+                "title": f"Recommended {primary.replace('_', ' ').title()} for {analysis_result.intent}",
+                "x_column": analysis_result.summary_metrics.get("group_column")
+                or analysis_result.summary_metrics.get("date_column")
+                or (analysis_result.numerical_evidence.columns_used[0] if analysis_result.numerical_evidence.columns_used else ""),
+                "y_column": analysis_result.summary_metrics.get("metric_column") or "",
+                "suitability_score": 96,
+                "rationale": f"Best matches analytical intent '{analysis_result.intent}' and result cardinality ({len(analysis_result.result_table)} rows).",
+                "avoidance_warnings": warnings,
+            }
+        )
+
+    if dt_cols and num_cols:
+        recs.append(
+            {
+                "chart_type": "line",
+                "title": f"{num_cols[0]} Trend Over {dt_cols[0]}",
+                "x_column": dt_cols[0],
+                "y_column": num_cols[0],
+                "suitability_score": 92,
+                "rationale": f"Chronological datetime column '{dt_cols[0]}' paired with continuous metric '{num_cols[0]}' highlights trends and seasonality.",
+                "avoidance_warnings": [],
+            }
+        )
+
+    if cat_cols and num_cols:
+        col_profiles = getattr(profile, "column_profiles", {}) or {}
+        cat_prof = col_profiles.get(cat_cols[0])
+        uniq = getattr(cat_prof, "unique_count", 0) if cat_prof else int(df[cat_cols[0]].nunique(dropna=True))
+        if 2 <= uniq <= 12:
+            recs.append(
+                {
+                    "chart_type": "box",
+                    "title": f"Distribution & Outliers of {num_cols[0]} by {cat_cols[0]}",
+                    "x_column": cat_cols[0],
+                    "y_column": num_cols[0],
+                    "suitability_score": 90,
+                    "rationale": f"Compares medians, interquartile spread (Q1–Q3), and statistical outliers across {uniq} '{cat_cols[0]}' groups.",
+                    "avoidance_warnings": [],
+                }
+            )
+
+    if len(num_cols) >= 2:
+        recs.append(
+            {
+                "chart_type": "heatmap",
+                "title": "Pearson Correlation Matrix",
+                "x_column": num_cols[0],
+                "y_column": num_cols[1],
+                "suitability_score": 88,
+                "rationale": f"Summarizes linear correlations across {len(num_cols)} numerical features simultaneously.",
+                "avoidance_warnings": ["Correlation does not imply causation."],
+            }
+        )
+        recs.append(
+            {
+                "chart_type": "scatter",
+                "title": f"{num_cols[0]} vs {num_cols[1]} Scatter Plot",
+                "x_column": num_cols[0],
+                "y_column": num_cols[1],
+                "suitability_score": 85,
+                "rationale": f"Exposes bivariate clusters, slopes, and outliers between continuous columns '{num_cols[0]}' and '{num_cols[1]}'.",
+                "avoidance_warnings": [],
+            }
+        )
+
+    if num_cols:
+        recs.append(
+            {
+                "chart_type": "histogram",
+                "title": f"Distribution of {num_cols[0]}",
+                "x_column": num_cols[0],
+                "y_column": "count",
+                "suitability_score": 82,
+                "rationale": f"Reveals frequency shape, skewness, and tail spread for '{num_cols[0]}'.",
+                "avoidance_warnings": [],
+            }
+        )
+
+    return recs
+

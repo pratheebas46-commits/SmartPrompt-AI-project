@@ -135,3 +135,53 @@ class LogoutResponse(BaseModel):
 
     logged_out: bool
     message: str
+
+
+class NaturalLanguageQueryResponse(BaseModel):
+    """Response schema for POST /api/analysis/nl-query."""
+
+    dataset_id: str | None
+    result: dict[str, Any]
+
+
+class BusinessInsightsResponse(BaseModel):
+    """Response schema for POST /api/analysis/insights."""
+
+    dataset_id: str | None
+    insights_report: dict[str, Any]
+
+
+class AdvancedStatisticsResponse(BaseModel):
+    """Response schema for POST /api/analysis/statistics."""
+
+    dataset_id: str | None
+    statistics: dict[str, Any]
+
+
+class PredictiveSuitabilityResponse(BaseModel):
+    """Response schema for POST /api/ml/suitability."""
+
+    dataset_id: str | None
+    suitability: dict[str, Any]
+
+
+class PredictiveModelResponse(BaseModel):
+    """Response schema for POST /api/ml/predict."""
+
+    dataset_id: str | None
+    model_result: dict[str, Any]
+
+
+class VisualizationRecommendResponse(BaseModel):
+    """Response schema for POST /api/visualization/recommend."""
+
+    dataset_id: str | None
+    recommendations: list[dict[str, Any]]
+
+
+class ValidateAiAnswerResponse(BaseModel):
+    """Response schema for POST /api/analysis/validate-answer."""
+
+    dataset_id: str | None
+    validation: dict[str, Any]
+

@@ -812,3 +812,262 @@ class ResultValidator:
             abs_tol=self.abs_tol,
             rel_tol=self.rel_tol,
         )
+
+    def validate_ai_answer(
+        self,
+        df: pd.DataFrame,
+        answer_text: str,
+        profile: DatasetProfileResult | None = None,
+        analysis_result: AnalysisResult | None = None,
+    ) -> dict[str, Any]:
+        return validate_ai_answer(
+            df=df,
+            answer_text=answer_text,
+            profile=profile,
+            analysis_result=analysis_result,
+            abs_tol=max(self.abs_tol, 1e-2),
+            rel_tol=max(self.rel_tol, 5e-3),
+        )
+
+
+def validate_ai_answer(
+    df: pd.DataFrame,
+    answer_text: str,
+    profile: DatasetProfileResult | None = None,
+    analysis_result: AnalysisResult | None = None,
+    abs_tol: float = 0.05,
+    rel_tol: float = 0.005,
+    min_sample_warning: int = 5,
+) -> dict[str, Any]:
+    """Verify free-form AI answers against deterministic Pandas/NumPy calculations.
+
+    Extracts numerical claims, verifies referenced column existence, detects missing/insufficient
+    data, flags fabricated numerical discrepancies, and separates verified computed facts from
+    AI-generated qualitative interpretations.
+    """
+    if not isinstance(df, pd.DataFrame):
+        raise ValidationError("Input 'df' must be a pandas DataFrame.")
+
+    checks: list[ValidationCheckResult] = []
+    verified_facts: list[str] = []
+    unsupported_claims: list[str] = []
+    ai_interpretations: list[str] = []
+    data_quality_flags: list[str] = []
+    referenced_columns: dict[str, bool] = {}
+
+    if df.empty:
+        data_quality_flags.append("Active dataset has 0 rows; numerical claims cannot be supported.")
+    elif len(df) < min_sample_warning:
+        data_quality_flags.append(f"Small dataset sample size (n={len(df)} < {min_sample_warning}).")
+
+    for col in df.columns:
+        null_pct = float(df[col].isna().mean() * 100.0) if len(df) else 0.0
+        if null_pct >= 15.0:
+            data_quality_flags.append(f"Column '{col}' has {null_pct:.1f}% missing values.")
+
+    clean_text = (answer_text or "").strip()
+    if not clean_text:
+        return {
+            "overall_status": ValidationStatus.WARNING.value,
+            "verified_count": 0,
+            "warning_count": 1,
+            "unsupported_count": 0,
+            "verified_facts": [],
+            "unsupported_claims": [],
+            "ai_interpretations": [],
+            "data_quality_flags": data_quality_flags,
+            "referenced_columns": [],
+            "checks": [
+                ValidationCheckResult(
+                    check_name="answer_input",
+                    status=ValidationStatus.WARNING.value,
+                    column=None,
+                    reported_value="",
+                    calculated_value=None,
+                    absolute_diff=None,
+                    tolerance_used=abs_tol,
+                    message="Empty answer text supplied for validation.",
+                ).to_dict()
+            ],
+            "limitations_note": VALIDATION_LIMITATION_NOTE,
+        }
+
+    col_lookup = {str(c).lower(): str(c) for c in df.columns}
+    col_lookup.update({str(c).lower().replace("_", " "): str(c) for c in df.columns})
+
+    # Verify explicitly backticked or quoted column tokens
+    non_col_tokens = {
+        "sum", "mean", "median", "count", "min", "max", "true", "false",
+        "null", "nan", "verified", "warning", "unsupported",
+    }
+    known_cat_vals: set[str] = set()
+    for c in df.columns:
+        if df[c].dtype == object or str(df[c].dtype).startswith("category"):
+            for v in df[c].dropna().astype(str).unique()[:40]:
+                known_cat_vals.add(v.strip().lower())
+
+    for m in re.finditer(r"[`']([A-Za-z][A-Za-z0-9_]{2,40})[`']", clean_text):
+        token = m.group(1)
+        low_tok = token.lower()
+        if low_tok in non_col_tokens:
+            continue
+        if low_tok in col_lookup:
+            referenced_columns[col_lookup[low_tok]] = True
+        elif low_tok not in known_cat_vals:
+            referenced_columns[token] = False
+            checks.append(
+                ValidationCheckResult(
+                    check_name=f"column_exists:{token}",
+                    status=ValidationStatus.UNSUPPORTED.value,
+                    column=token,
+                    reported_value=token,
+                    calculated_value=None,
+                    absolute_diff=None,
+                    tolerance_used=0.0,
+                    message=f"Referenced column '{token}' does not exist in dataset schema.",
+                )
+            )
+            unsupported_claims.append(f"Referenced non-existent column '{token}'.")
+
+    stat_patterns: list[tuple[str, str, re.Pattern[str]]] = [
+        ("total", "Total", re.compile(r"\b(?:total|sum(?:\s+of)?)\s+([a-z][a-z0-9_\s]{1,30}?)\s+(?:is|was|=|equals|of|at|reached)\s+\$?(-?\d[\d,]*(?:\.\d+)?)\b", re.I)),
+        ("mean", "Average", re.compile(r"\b(?:average|avg|mean(?:\s+of)?)\s+([a-z][a-z0-9_\s]{1,30}?)\s+(?:is|was|=|equals|of|at)\s+\$?(-?\d[\d,]*(?:\.\d+)?)\b", re.I)),
+        ("median", "Median", re.compile(r"\bmedian(?:\s+of)?\s+([a-z][a-z0-9_\s]{1,30}?)\s+(?:is|was|=|equals|of|at)\s+\$?(-?\d[\d,]*(?:\.\d+)?)\b", re.I)),
+        ("count", "Count", re.compile(r"\b(?:count(?:\s+of)?|number\s+of)\s+([a-z][a-z0-9_\s]{1,30}?)\s+(?:is|was|=|equals)\s+(\d[\d,]*)\b", re.I)),
+    ]
+
+    sentences = [s.strip() for s in re.split(r"(?<=[.!?])\s+|\n+", clean_text) if s.strip()]
+    for sentence in sentences:
+        matched_any = False
+        for claim_type, label, pat in stat_patterns:
+            for m in pat.finditer(sentence):
+                matched_any = True
+                raw_col = re.sub(r"\s+(value|values|amount|score)$", "", m.group(1).strip(), flags=re.I)
+                claimed_val = float(m.group(2).replace(",", ""))
+                resolved_col = col_lookup.get(raw_col.lower())
+                if not resolved_col:
+                    for col_name in df.columns:
+                        if str(col_name).lower() in raw_col.lower():
+                            resolved_col = str(col_name)
+                            break
+                if not resolved_col:
+                    referenced_columns[raw_col] = False
+                    chk = ValidationCheckResult(
+                        check_name=f"{claim_type}:{raw_col}",
+                        status=ValidationStatus.UNSUPPORTED.value,
+                        column=raw_col,
+                        reported_value=claimed_val,
+                        calculated_value=None,
+                        absolute_diff=None,
+                        tolerance_used=abs_tol,
+                        message=f"Claim references unavailable column '{raw_col}'.",
+                    )
+                    checks.append(chk)
+                    unsupported_claims.append(chk.message)
+                    continue
+
+                referenced_columns[resolved_col] = True
+                chk = verify_single_claim(
+                    df=df,
+                    claim=AnalyticalClaim(
+                        claim_type=claim_type,
+                        description=f"{label} {resolved_col}",
+                        column=resolved_col,
+                        claimed_value=claimed_val,
+                    ),
+                    abs_tol=abs_tol,
+                    rel_tol=rel_tol,
+                    min_sample_warning=min_sample_warning,
+                )
+                checks.append(chk)
+                if chk.status == ValidationStatus.VERIFIED.value:
+                    verified_facts.append(chk.message)
+                elif chk.status == ValidationStatus.UNSUPPORTED.value:
+                    unsupported_claims.append(chk.message)
+
+        corr_m = re.search(
+            r"correlat(?:ion|ed)\s+between\s+([a-z0-9_]+)\s+and\s+([a-z0-9_]+).*?(?:is|=|of)\s*(-?\d+(?:\.\d+)?)",
+            sentence,
+            re.I,
+        )
+        if corr_m:
+            matched_any = True
+            c_a = col_lookup.get(corr_m.group(1).lower())
+            c_b = col_lookup.get(corr_m.group(2).lower())
+            r_val = float(corr_m.group(3))
+            chk = verify_single_claim(
+                df=df,
+                claim=AnalyticalClaim(
+                    claim_type="correlation",
+                    description=f"Correlation({corr_m.group(1)}, {corr_m.group(2)})",
+                    column=c_a or corr_m.group(1),
+                    secondary_column=c_b or corr_m.group(2),
+                    claimed_value=r_val,
+                ),
+                abs_tol=0.02,
+                rel_tol=0.02,
+            )
+            checks.append(chk)
+            if chk.status == ValidationStatus.VERIFIED.value:
+                verified_facts.append(chk.message)
+            else:
+                unsupported_claims.append(chk.message)
+
+        if not matched_any:
+            if re.search(r"\$?\d[\d,]*(?:\.\d+)?%?", sentence):
+                checks.append(
+                    ValidationCheckResult(
+                        check_name="unverified_numeric_prose",
+                        status=ValidationStatus.WARNING.value,
+                        column=None,
+                        reported_value=sentence[:100],
+                        calculated_value=None,
+                        absolute_diff=None,
+                        tolerance_used=abs_tol,
+                        message="Sentence contains numeric text that could not be mapped unambiguously to a column.",
+                    )
+                )
+            ai_interpretations.append(sentence)
+
+    for col in df.columns:
+        if re.search(rf"\b{re.escape(str(col))}\b", clean_text, re.I) and str(col) not in referenced_columns:
+            referenced_columns[str(col)] = True
+
+    if analysis_result is not None and analysis_result.status == "completed":
+        base_rep = validate_analysis_result(df=df, analysis_result=analysis_result, profile=profile)
+        for c in base_rep.checks:
+            if c.status == ValidationStatus.VERIFIED.value:
+                verified_facts.append(c.message)
+
+    summary = _summarize_report(checks) if checks else ValidationReport(
+        overall_status=ValidationStatus.WARNING.value,
+        total_checks=0,
+        verified_count=0,
+        warning_count=1 if data_quality_flags or ai_interpretations else 0,
+        unsupported_count=0,
+        checks=[],
+        limitations_note=VALIDATION_LIMITATION_NOTE,
+    )
+
+    overall = summary.overall_status
+    if df.empty or summary.unsupported_count > 0:
+        overall = ValidationStatus.UNSUPPORTED.value
+    elif summary.warning_count > 0 or data_quality_flags or summary.verified_count == 0:
+        overall = ValidationStatus.WARNING.value
+
+    return {
+        "overall_status": overall,
+        "verified_count": summary.verified_count,
+        "warning_count": summary.warning_count,
+        "unsupported_count": summary.unsupported_count,
+        "verified_facts": list(dict.fromkeys(verified_facts)),
+        "unsupported_claims": list(dict.fromkeys(unsupported_claims)),
+        "ai_interpretations": ai_interpretations,
+        "data_quality_flags": data_quality_flags,
+        "referenced_columns": [
+            {"column": col, "exists": exists} for col, exists in referenced_columns.items()
+        ],
+        "checks": [c.to_dict() for c in summary.checks],
+        "limitations_note": VALIDATION_LIMITATION_NOTE,
+    }
+

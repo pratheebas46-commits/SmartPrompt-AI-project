@@ -4,6 +4,7 @@ import {
   AlertTriangle,
   ArrowUpDown,
   BarChart3,
+  Brain,
   Check,
   CheckCircle2,
   ChevronLeft,
@@ -30,6 +31,7 @@ import {
   Search,
   Settings,
   ShieldCheck,
+  Sigma,
   Sparkles,
   Sun,
   Trash2,
@@ -80,6 +82,15 @@ import { HomePage, LoginPage, RegisterPage } from './components/PublicPages';
 import { UnstructuredConverterView } from './components/UnstructuredConverterView';
 import { SettingsView } from './components/SettingsView';
 import {
+  AiAnswerValidationPanel,
+  BusinessInsightsPanel,
+  NLQueryPanel,
+  PredictiveView,
+  StatisticsView,
+  VisualizationRecommendationsPanel,
+} from './components/AdvancedAnalyticsViews';
+import { runAdvancedStatistics } from './engine/advancedAnalytics';
+import {
   loadUserPreferences,
   saveUserPreferences,
   type UserPreferences,
@@ -94,6 +105,8 @@ type NavSection =
   | 'optimizer'
   | 'quality'
   | 'analysis'
+  | 'statistics'
+  | 'predictive'
   | 'anomalies'
   | 'validation'
   | 'visualization'
@@ -110,6 +123,8 @@ const NAV_ITEMS: { id: NavSection; label: string; icon: React.ComponentType<{ cl
   { id: 'optimizer', label: 'Prompt Optimizer', icon: Sparkles },
   { id: 'quality', label: 'Prompt Quality Evaluator', icon: Gauge },
   { id: 'analysis', label: 'Data Analysis', icon: BarChart3 },
+  { id: 'statistics', label: 'Statistical Analysis', icon: Sigma },
+  { id: 'predictive', label: 'Predictive & ML', icon: Brain },
   { id: 'anomalies', label: 'Anomaly Detection', icon: Activity },
   { id: 'validation', label: 'Self-Validation', icon: ShieldCheck },
   { id: 'visualization', label: 'Visualization', icon: PieChart },
@@ -240,8 +255,13 @@ export default function App() {
   });
   const [analysisViewMode, setAnalysisViewMode] = useState<'both' | 'chart' | 'table'>('both');
   const [chartOverride, setChartOverride] = useState<
-    'auto' | 'bar' | 'horizontal_bar' | 'line' | 'pie' | 'histogram' | 'scatter' | 'heatmap'
+    'auto' | 'bar' | 'horizontal_bar' | 'line' | 'pie' | 'histogram' | 'scatter' | 'box' | 'heatmap'
   >('auto');
+  const [validatorSeedText, setValidatorSeedText] = useState<string>('');
+  const vizBoxStats = useMemo(
+    () => runAdvancedStatistics(workingRows, profile).groupComparisons,
+    [workingRows, profile]
+  );
 
   // Anomaly Detection State
   const [selectedAnomalyFeatures, setSelectedAnomalyFeatures] = useState<string[]>(
@@ -1068,6 +1088,14 @@ export default function App() {
                     </table>
                   </div>
                 </div>
+
+                {/* Evidence-Backed Business Insights Preview */}
+                <BusinessInsightsPanel
+                  headers={headers}
+                  rows={workingRows}
+                  profile={profile}
+                  compact
+                />
               </>
             )}
 
@@ -1786,6 +1814,7 @@ export default function App() {
                       analysis={analysis}
                       chartOverride={chartOverride}
                       correlationMatrix={correlationMatrix}
+                      boxStats={vizBoxStats}
                     />
                   )}
 
@@ -1825,7 +1854,44 @@ export default function App() {
                     </div>
                   )}
                 </div>
+
+                {/* Enhancement 1: Natural Language Multi-Turn Query */}
+                <NLQueryPanel
+                  headers={headers}
+                  rows={workingRows}
+                  profile={profile}
+                  correlationMatrix={correlationMatrix}
+                  onSyncAnalysis={(nextAnalysis, qText) => {
+                    setAnalysis(nextAnalysis);
+                    setPromptInput(qText);
+                  }}
+                />
+
+                {/* Enhancement 2: Evidence-Backed Business Insights */}
+                <BusinessInsightsPanel
+                  headers={headers}
+                  rows={workingRows}
+                  profile={profile}
+                  onSendNarrativeToValidator={(txt) => {
+                    setValidatorSeedText(txt);
+                    setActiveSection('validation');
+                  }}
+                />
               </div>
+            )}
+
+            {/* ENHANCEMENT 3: ADVANCED STATISTICAL ANALYSIS */}
+            {activeSection === 'statistics' && (
+              <StatisticsView
+                rows={workingRows}
+                profile={profile}
+                correlationMatrix={correlationMatrix}
+              />
+            )}
+
+            {/* ENHANCEMENT 4: PREDICTIVE ANALYTICS & FORECASTING */}
+            {activeSection === 'predictive' && (
+              <PredictiveView rows={workingRows} profile={profile} />
             )}
 
             {/* 8. ANOMALY DETECTION */}
@@ -2090,6 +2156,15 @@ export default function App() {
                     </table>
                   </div>
                 </div>
+
+                {/* Enhancement 6: Stronger AI Answer Verification */}
+                <AiAnswerValidationPanel
+                  headers={headers}
+                  rows={workingRows}
+                  profile={profile}
+                  analysis={analysis}
+                  initialText={validatorSeedText}
+                />
               </div>
             )}
 
@@ -2099,9 +2174,18 @@ export default function App() {
                 <div>
                   <h1 className="text-xl font-semibold text-slate-900 dark:text-white">Visualization Studio</h1>
                   <p className="text-sm text-slate-600 dark:text-slate-400 mt-0.5">
-                    Interactive analytical figures with automatic chart selection and restrained enterprise styling.
+                    Interactive analytical figures with automatic chart selection, box plots, correlation matrices, and suitability rationale.
                   </p>
                 </div>
+
+                {/* Enhancement 5: Intelligent Chart Recommendations */}
+                <VisualizationRecommendationsPanel
+                  profile={profile}
+                  rows={workingRows}
+                  analysis={analysis}
+                  activeChart={chartOverride === 'auto' ? analysis.recommendedChart : chartOverride}
+                  onSelectChart={(chart) => setChartOverride(chart)}
+                />
 
                 <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-md p-5 space-y-4">
                   <div className="flex flex-wrap items-center justify-between gap-3">
@@ -2121,6 +2205,7 @@ export default function App() {
                           { id: 'pie', label: 'Pie' },
                           { id: 'histogram', label: 'Histogram' },
                           { id: 'scatter', label: 'Scatter' },
+                          { id: 'box', label: 'Box Plot' },
                           { id: 'heatmap', label: 'Heatmap' },
                         ] as const
                       ).map((opt) => (
@@ -2144,6 +2229,7 @@ export default function App() {
                     analysis={analysis}
                     chartOverride={chartOverride}
                     correlationMatrix={correlationMatrix}
+                    boxStats={vizBoxStats}
                   />
                 </div>
               </div>

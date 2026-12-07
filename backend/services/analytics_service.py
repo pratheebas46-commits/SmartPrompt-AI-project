@@ -10,19 +10,31 @@ import uuid
 import pandas as pd
 
 from backend.schemas.requests import (
+    AdvancedStatisticsRequest,
     AnalysisRunRequest,
     AnalysisValidateRequest,
     AnomalyDetectRequest,
+    BusinessInsightsRequest,
     CleanDatasetRequest,
+    NaturalLanguageQueryRequest,
+    PredictiveModelRequest,
+    PredictiveSuitabilityRequest,
     PromptOptimizeRequest,
     PromptScoreRequest,
     ReportExportRequest,
+    ValidateAiAnswerRequest,
+    VisualizationRecommendRequest,
 )
 from backend.services.session_store import DatasetSession, DatasetSessionStore
 from config.logging_config import get_logger
 from config.mode_manager import ModeManager
 from config.settings import Settings, get_settings
 from database.db_manager import DatabaseManager, RecordNotFoundError
+from modules.advanced_analytics import (
+    execute_nl_query,
+    generate_business_insights,
+    run_advanced_statistics,
+)
 from modules.analysis_engine import AnalysisResult, _records_from_df, execute_analysis
 from modules.anomaly_detector import AnomalyConfig, AnomalyReport, detect_anomalies
 from modules.data_cleaner import CleaningConfig, clean_dataset
@@ -31,6 +43,10 @@ from modules.dataset_profiler import (
     EmptyDatasetError,
     load_and_profile_dataset,
     profile_dataframe,
+)
+from modules.predictive_engine import (
+    inspect_predictive_suitability,
+    train_and_evaluate_model,
 )
 from modules.prompt_optimizer import PromptOptimizationResult, optimize_prompt
 from modules.prompt_quality_model import PromptQualityEvaluator
@@ -42,10 +58,15 @@ from modules.report_generator import (
 from modules.validator import (
     AnalyticalClaim,
     ValidationReport,
+    validate_ai_answer,
     validate_analysis_result,
     validate_claims,
 )
-from modules.visualization import generate_anomaly_chart, generate_chart_for_analysis
+from modules.visualization import (
+    generate_anomaly_chart,
+    generate_chart_for_analysis,
+    recommend_visualizations,
+)
 
 logger = get_logger(__name__)
 
@@ -519,3 +540,113 @@ class AnalyticsService:
         if not deleted:
             raise RecordNotFoundError(f"Analysis record '{analysis_id}' not found.")
         return {"deleted": True, "analysis_id": analysis_id}
+
+    # ------------------------------------------------------------------
+    # Enhancements 1-6: NL Query, Business Insights, Stats, ML, Viz & AI Validation
+    # ------------------------------------------------------------------
+
+    def run_nl_query(self, req: NaturalLanguageQueryRequest) -> dict[str, Any]:
+        df, profile, session = self._resolve_dataframe_and_profile(
+            req.dataset_id, req.records, req.dataset_name
+        )
+        result = execute_nl_query(
+            df=df,
+            question=req.question,
+            profile=profile,
+            previous_context=req.previous_context,
+            chart_type_override=req.chart_type_override,
+            use_online_llm=req.use_online_llm,
+            settings=self.settings,
+        )
+        return {
+            "dataset_id": session.dataset_id if session else req.dataset_id,
+            "result": result,
+        }
+
+    def run_business_insights(self, req: BusinessInsightsRequest) -> dict[str, Any]:
+        df, profile, session = self._resolve_dataframe_and_profile(
+            req.dataset_id, req.records, req.dataset_name
+        )
+        report = generate_business_insights(
+            df=df,
+            profile=profile,
+            use_online_llm=req.use_online_llm,
+            settings=self.settings,
+        )
+        return {
+            "dataset_id": session.dataset_id if session else req.dataset_id,
+            "insights_report": report,
+        }
+
+    def run_statistics(self, req: AdvancedStatisticsRequest) -> dict[str, Any]:
+        df, profile, session = self._resolve_dataframe_and_profile(
+            req.dataset_id, req.records, req.dataset_name
+        )
+        stats = run_advanced_statistics(
+            df=df,
+            profile=profile,
+            group_column=req.group_column,
+            metric_column=req.metric_column,
+        )
+        return {
+            "dataset_id": session.dataset_id if session else req.dataset_id,
+            "statistics": stats,
+        }
+
+    def check_ml_suitability(self, req: PredictiveSuitabilityRequest) -> dict[str, Any]:
+        df, profile, session = self._resolve_dataframe_and_profile(
+            req.dataset_id, req.records, req.dataset_name
+        )
+        suitability = inspect_predictive_suitability(df=df, profile=profile)
+        return {
+            "dataset_id": session.dataset_id if session else req.dataset_id,
+            "suitability": suitability,
+        }
+
+    def run_predictive_model(self, req: PredictiveModelRequest) -> dict[str, Any]:
+        df, profile, session = self._resolve_dataframe_and_profile(
+            req.dataset_id, req.records, req.dataset_name
+        )
+        model_result = train_and_evaluate_model(
+            df=df,
+            profile=profile,
+            task_type=req.task_type,
+            target_column=req.target_column,
+            feature_columns=req.feature_columns,
+            date_column=req.date_column,
+            forecast_horizon=req.forecast_horizon,
+        )
+        return {
+            "dataset_id": session.dataset_id if session else req.dataset_id,
+            "model_result": model_result,
+        }
+
+    def recommend_dataset_visualizations(self, req: VisualizationRecommendRequest) -> dict[str, Any]:
+        df, profile, session = self._resolve_dataframe_and_profile(
+            req.dataset_id, req.records, req.dataset_name
+        )
+        recs = recommend_visualizations(
+            df=df,
+            profile=profile,
+            analytical_intent=req.analytical_intent,
+        )
+        return {
+            "dataset_id": session.dataset_id if session else req.dataset_id,
+            "recommendations": recs,
+        }
+
+    def validate_ai_text_answer(self, req: ValidateAiAnswerRequest) -> dict[str, Any]:
+        df, profile, session = self._resolve_dataframe_and_profile(
+            req.dataset_id, req.records, req.dataset_name
+        )
+        validation = validate_ai_answer(
+            df=df,
+            ai_text=req.ai_text,
+            profile=profile,
+            reference_metrics=req.reference_metrics,
+        )
+        return {
+            "dataset_id": session.dataset_id if session else req.dataset_id,
+            "validation": validation,
+        }
+

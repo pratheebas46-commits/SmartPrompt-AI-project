@@ -1,10 +1,13 @@
 import React, { useState } from 'react';
 import type { AnalysisResult, AnomalyReport } from '../engine/smartpromptEngine';
+import type { GroupBoxStat } from '../engine/advancedAnalytics';
+import type { ActualVsPredictedPoint } from '../engine/predictiveEngine';
 
 interface AnalysisChartProps {
   analysis: AnalysisResult;
-  chartOverride?: 'auto' | 'bar' | 'horizontal_bar' | 'line' | 'pie' | 'histogram' | 'scatter' | 'heatmap';
+  chartOverride?: 'auto' | 'bar' | 'horizontal_bar' | 'line' | 'pie' | 'histogram' | 'scatter' | 'box' | 'heatmap';
   correlationMatrix?: { columns: string[]; matrix: number[][] };
+  boxStats?: GroupBoxStat[];
 }
 
 function formatAxisNumber(n: number): string {
@@ -19,6 +22,7 @@ export const AnalysisChart: React.FC<AnalysisChartProps> = ({
   analysis,
   chartOverride = 'auto',
   correlationMatrix,
+  boxStats,
 }) => {
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
 
@@ -28,6 +32,16 @@ export const AnalysisChart: React.FC<AnalysisChartProps> = ({
         ? 'bar'
         : analysis.recommendedChart
       : chartOverride;
+
+  if (chartType === 'box') {
+    return (
+      <BoxPlotChart
+        stats={boxStats ?? []}
+        yLabel={analysis.yColumn || 'Value'}
+        xLabel={analysis.xColumn || 'Group'}
+      />
+    );
+  }
 
   if (!analysis.rows || analysis.rows.length === 0) {
     return (
@@ -662,3 +676,369 @@ export const PromptQualityComparisonChart: React.FC<{
     </div>
   );
 };
+
+export const BoxPlotChart: React.FC<{
+  stats: GroupBoxStat[];
+  xLabel: string;
+  yLabel: string;
+}> = ({ stats, xLabel, yLabel }) => {
+  const [hovered, setHovered] = useState<GroupBoxStat | null>(null);
+
+  if (!stats || stats.length === 0) {
+    return (
+      <div className="flex h-60 items-center justify-center border border-dashed border-slate-200 dark:border-slate-700 rounded-lg text-sm text-slate-500">
+        Select a categorical grouping column and numerical metric to render box plots.
+      </div>
+    );
+  }
+
+  const allVals = stats.flatMap((s) => [s.min, s.max, ...s.outlierValues]);
+  const minV = Math.min(...allVals);
+  const maxV = Math.max(...allVals);
+  const spanV = maxV - minV || 1;
+  const padMin = minV - spanV * 0.08;
+  const padMax = maxV + spanV * 0.08;
+  const rangeV = padMax - padMin || 1;
+
+  const W = 720;
+  const H = 310;
+  const padL = 66;
+  const padR = 24;
+  const padT = 22;
+  const padB = 54;
+  const plotW = W - padL - padR;
+  const plotH = H - padT - padB;
+  const toY = (v: number) => padT + plotH - ((v - padMin) / rangeV) * plotH;
+
+  const slot = plotW / Math.max(1, stats.length);
+  const boxW = Math.min(44, Math.max(18, slot * 0.48));
+
+  return (
+    <div>
+      <svg viewBox={`0 0 ${W} ${H}`} className="w-full h-76 overflow-visible">
+        {[0, 0.25, 0.5, 0.75, 1].map((t) => {
+          const y = padT + plotH * (1 - t);
+          const v = padMin + rangeV * t;
+          return (
+            <g key={t}>
+              <line x1={padL} y1={y} x2={W - padR} y2={y} stroke="#E2E8F0" strokeDasharray="3 3" />
+              <text x={padL - 8} y={y + 4} textAnchor="end" className="fill-slate-500 text-[11px] font-mono">
+                {formatAxisNumber(v)}
+              </text>
+            </g>
+          );
+        })}
+
+        {stats.map((s, idx) => {
+          const cx = padL + idx * slot + slot / 2;
+          const yQ1 = toY(s.q1);
+          const yQ3 = toY(s.q3);
+          const yMed = toY(s.median);
+          const yMean = toY(s.mean);
+          const yLow = toY(s.whiskerLow);
+          const yHigh = toY(s.whiskerHigh);
+          const isHov = hovered?.group === s.group;
+
+          return (
+            <g
+              key={s.group}
+              className="cursor-pointer"
+              onMouseEnter={() => setHovered(s)}
+              onMouseLeave={() => setHovered(null)}
+            >
+              {/* Whisker stem */}
+              <line x1={cx} y1={yHigh} x2={cx} y2={yLow} stroke="#64748B" strokeWidth={1.5} />
+              {/* Whisker caps */}
+              <line x1={cx - boxW * 0.35} y1={yHigh} x2={cx + boxW * 0.35} y2={yHigh} stroke="#64748B" strokeWidth={1.5} />
+              <line x1={cx - boxW * 0.35} y1={yLow} x2={cx + boxW * 0.35} y2={yLow} stroke="#64748B" strokeWidth={1.5} />
+              {/* IQR box */}
+              <rect
+                x={cx - boxW / 2}
+                y={Math.min(yQ3, yQ1)}
+                width={boxW}
+                height={Math.max(4, Math.abs(yQ1 - yQ3))}
+                rx={2}
+                fill={isHov ? '#4F46E5' : '#1E3A8A'}
+                fillOpacity={isHov ? 0.32 : 0.18}
+                stroke={isHov ? '#4F46E5' : '#1E3A8A'}
+                strokeWidth={1.8}
+              />
+              {/* Median line */}
+              <line x1={cx - boxW / 2} y1={yMed} x2={cx + boxW / 2} y2={yMed} stroke="#1E3A8A" strokeWidth={2.5} />
+              {/* Mean diamond */}
+              <circle cx={cx} cy={yMean} r={3.5} fill="#0F766E" stroke="#FFFFFF" strokeWidth={1} />
+              {/* Outliers */}
+              {s.outlierValues.map((ov, oi) => (
+                <circle key={oi} cx={cx} cy={toY(ov)} r={3.5} fill="#DC2626" fillOpacity={0.85} />
+              ))}
+              <text x={cx} y={H - 22} textAnchor="middle" className="fill-slate-600 dark:fill-slate-400 text-[10px] font-medium">
+                {s.group.length > 11 ? `${s.group.slice(0, 10)}…` : s.group}
+              </text>
+            </g>
+          );
+        })}
+
+        <text x={padL + plotW / 2} y={H - 4} textAnchor="middle" className="fill-slate-500 text-[11px] font-medium">
+          {xLabel}
+        </text>
+        <text
+          x={16}
+          y={padT + plotH / 2}
+          textAnchor="middle"
+          transform={`rotate(-90 16 ${padT + plotH / 2})`}
+          className="fill-slate-500 text-[11px] font-medium"
+        >
+          {yLabel}
+        </text>
+      </svg>
+
+      <div className="mt-2 flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 dark:border-slate-800 pt-2 text-xs text-slate-600 dark:text-slate-400">
+        <div className="flex items-center gap-4">
+          <span className="inline-flex items-center gap-1.5">
+            <span className="h-2.5 w-3.5 border border-blue-900 bg-blue-900/20 rounded-xs" />
+            IQR (Q1–Q3) &amp; Median
+          </span>
+          <span className="inline-flex items-center gap-1.5">
+            <span className="h-2.5 w-2.5 rounded-full bg-teal-700" />
+            Mean
+          </span>
+          <span className="inline-flex items-center gap-1.5">
+            <span className="h-2.5 w-2.5 rounded-full bg-red-600" />
+            Outlier
+          </span>
+        </div>
+        {hovered && (
+          <span className="font-mono num-tabular text-slate-800 dark:text-slate-200">
+            {hovered.group} (n={hovered.n}) · Q1={hovered.q1} · Med={hovered.median} · Mean={hovered.mean} · Q3={hovered.q3}
+          </span>
+        )}
+      </div>
+    </div>
+  );
+};
+
+export const ActualVsPredictedChart: React.FC<{
+  points: ActualVsPredictedPoint[];
+  mode: 'regression' | 'forecasting';
+  targetLabel: string;
+}> = ({ points, mode, targetLabel }) => {
+  const [hoverIdx, setHoverIdx] = useState<number | null>(null);
+
+  if (!points || points.length === 0) {
+    return (
+      <div className="flex h-60 items-center justify-center border border-dashed border-slate-200 dark:border-slate-700 rounded-lg text-sm text-slate-500">
+        Train a model to display actual vs predicted comparison.
+      </div>
+    );
+  }
+
+  const W = 720;
+  const H = 300;
+  const padL = 66;
+  const padR = 24;
+  const padT = 22;
+  const padB = 50;
+  const plotW = W - padL - padR;
+  const plotH = H - padT - padB;
+
+  if (mode === 'regression') {
+    const numPts = points
+      .filter((p) => typeof p.actual === 'number' && typeof p.predicted === 'number')
+      .map((p) => ({
+        label: p.label,
+        actual: Number(p.actual),
+        predicted: Number(p.predicted),
+        residual: p.residual ?? 0,
+      }));
+    const allV = numPts.flatMap((p) => [p.actual, p.predicted]);
+    const minV = Math.min(...allV);
+    const maxV = Math.max(...allV);
+    const span = maxV - minV || 1;
+    const toX = (v: number) => padL + ((v - minV) / span) * plotW;
+    const toY = (v: number) => padT + plotH - ((v - minV) / span) * plotH;
+    const hov = hoverIdx !== null ? numPts[hoverIdx] : null;
+
+    return (
+      <div>
+        <svg viewBox={`0 0 ${W} ${H}`} className="w-full h-72 overflow-visible">
+          {[0, 0.25, 0.5, 0.75, 1].map((t) => {
+            const y = padT + plotH * (1 - t);
+            const v = minV + span * t;
+            return (
+              <g key={t}>
+                <line x1={padL} y1={y} x2={W - padR} y2={y} stroke="#E2E8F0" strokeDasharray="3 3" />
+                <text x={padL - 8} y={y + 4} textAnchor="end" className="fill-slate-500 text-[11px] font-mono">
+                  {formatAxisNumber(v)}
+                </text>
+              </g>
+            );
+          })}
+
+          {/* Ideal y = x diagonal */}
+          <line
+            x1={toX(minV)}
+            y1={toY(minV)}
+            x2={toX(maxV)}
+            y2={toY(maxV)}
+            stroke="#94A3B8"
+            strokeDasharray="5 4"
+            strokeWidth={1.5}
+          />
+
+          {numPts.map((p, idx) => (
+            <circle
+              key={idx}
+              cx={toX(p.actual)}
+              cy={toY(p.predicted)}
+              r={hoverIdx === idx ? 7 : 5}
+              className="fill-indigo-600/85 stroke-white cursor-pointer"
+              strokeWidth={1.5}
+              onMouseEnter={() => setHoverIdx(idx)}
+              onMouseLeave={() => setHoverIdx(null)}
+            />
+          ))}
+
+          <text x={padL + plotW / 2} y={H - 8} textAnchor="middle" className="fill-slate-600 text-[11px] font-medium">
+            Actual {targetLabel}
+          </text>
+          <text
+            x={16}
+            y={padT + plotH / 2}
+            textAnchor="middle"
+            transform={`rotate(-90 16 ${padT + plotH / 2})`}
+            className="fill-slate-600 text-[11px] font-medium"
+          >
+            Predicted {targetLabel}
+          </text>
+        </svg>
+        <div className="mt-2 flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 dark:border-slate-800 pt-2 text-xs text-slate-600 dark:text-slate-400">
+          <div className="flex items-center gap-4">
+            <span className="inline-flex items-center gap-1.5">
+              <span className="h-2.5 w-2.5 rounded-full bg-indigo-600" />
+              Holdout Test Observation
+            </span>
+            <span className="inline-flex items-center gap-1.5">
+              <span className="h-0.5 w-4 border-t-2 border-dashed border-slate-400" />
+              Ideal Fit (Actual = Predicted)
+            </span>
+          </div>
+          {hov && (
+            <span className="font-mono num-tabular text-slate-800 dark:text-slate-200">
+              {hov.label} · Actual={hov.actual.toLocaleString()} · Predicted={hov.predicted.toLocaleString()} · Residual={hov.residual}
+            </span>
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  // Time-series forecasting line chart with 95% confidence band
+  const allVals = points.flatMap((p) => {
+    const arr: number[] = [Number(p.predicted)];
+    if (typeof p.actual === 'number') arr.push(p.actual);
+    if (typeof p.lowerBound === 'number') arr.push(p.lowerBound);
+    if (typeof p.upperBound === 'number') arr.push(p.upperBound);
+    return arr;
+  });
+  const minV = Math.min(...allVals);
+  const maxV = Math.max(...allVals);
+  const spanV = maxV - minV || 1;
+  const stepX = points.length > 1 ? plotW / (points.length - 1) : plotW / 2;
+  const toX = (i: number) => (points.length > 1 ? padL + i * stepX : padL + plotW / 2);
+  const toY = (v: number) => padT + plotH - ((v - minV) / spanV) * plotH;
+
+  const actualCoords = points
+    .map((p, i) => (typeof p.actual === 'number' ? `${toX(i)},${toY(p.actual)}` : null))
+    .filter((s): s is string => s !== null);
+  const predCoords = points.map((p, i) => `${toX(i)},${toY(Number(p.predicted))}`);
+
+  const fcIndices = points.map((p, i) => (p.isForecast ? i : -1)).filter((i) => i >= 0);
+  const bandPath =
+    fcIndices.length > 0
+      ? [
+          ...fcIndices.map((i, k) => `${k === 0 ? 'M' : 'L'} ${toX(i)} ${toY(points[i].upperBound ?? Number(points[i].predicted))}`),
+          ...fcIndices
+            .slice()
+            .reverse()
+            .map((i) => `L ${toX(i)} ${toY(points[i].lowerBound ?? Number(points[i].predicted))}`),
+          'Z',
+        ].join(' ')
+      : '';
+
+  const hov = hoverIdx !== null ? points[hoverIdx] : null;
+
+  return (
+    <div>
+      <svg viewBox={`0 0 ${W} ${H}`} className="w-full h-72 overflow-visible">
+        {[0, 0.25, 0.5, 0.75, 1].map((t) => {
+          const y = padT + plotH * (1 - t);
+          const v = minV + spanV * t;
+          return (
+            <g key={t}>
+              <line x1={padL} y1={y} x2={W - padR} y2={y} stroke="#E2E8F0" strokeDasharray="3 3" />
+              <text x={padL - 8} y={y + 4} textAnchor="end" className="fill-slate-500 text-[11px] font-mono">
+                {formatAxisNumber(v)}
+              </text>
+            </g>
+          );
+        })}
+
+        {bandPath && <path d={bandPath} fill="#4F46E5" fillOpacity={0.14} />}
+        {actualCoords.length > 1 && (
+          <polyline fill="none" stroke="#1E3A8A" strokeWidth={2.5} points={actualCoords.join(' ')} />
+        )}
+        {predCoords.length > 1 && (
+          <polyline fill="none" stroke="#4F46E5" strokeWidth={2} strokeDasharray="5 4" points={predCoords.join(' ')} />
+        )}
+
+        {points.map((p, i) => (
+          <g key={p.label} className="cursor-pointer" onMouseEnter={() => setHoverIdx(i)} onMouseLeave={() => setHoverIdx(null)}>
+            {typeof p.actual === 'number' && (
+              <circle cx={toX(i)} cy={toY(p.actual)} r={hoverIdx === i ? 6 : 4} fill="#1E3A8A" stroke="#fff" strokeWidth={1.5} />
+            )}
+            <circle
+              cx={toX(i)}
+              cy={toY(Number(p.predicted))}
+              r={p.isForecast ? (hoverIdx === i ? 6.5 : 4.5) : 3}
+              fill={p.isForecast ? '#4F46E5' : '#6366F1'}
+              stroke="#fff"
+              strokeWidth={1.5}
+            />
+            {(points.length <= 12 || i % 2 === 0 || i === points.length - 1) && (
+              <text x={toX(i)} y={H - 22} textAnchor="middle" className="fill-slate-600 text-[10px] font-mono">
+                {p.label}
+              </text>
+            )}
+          </g>
+        ))}
+      </svg>
+
+      <div className="mt-2 flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 dark:border-slate-800 pt-2 text-xs text-slate-600 dark:text-slate-400">
+        <div className="flex items-center gap-4">
+          <span className="inline-flex items-center gap-1.5">
+            <span className="h-0.5 w-4 bg-blue-900" />
+            Actual Historical
+          </span>
+          <span className="inline-flex items-center gap-1.5">
+            <span className="h-0.5 w-4 border-t-2 border-dashed border-indigo-600" />
+            Fitted / Forecasted
+          </span>
+          <span className="inline-flex items-center gap-1.5">
+            <span className="h-2.5 w-3.5 bg-indigo-600/20 rounded-xs" />
+            95% Prediction Interval
+          </span>
+        </div>
+        {hov && (
+          <span className="font-mono num-tabular text-slate-800 dark:text-slate-200">
+            {hov.label} · {hov.actual !== null ? `Actual=${Number(hov.actual).toLocaleString()} · ` : 'Forecast · '}
+            Predicted={Number(hov.predicted).toLocaleString()}
+            {hov.lowerBound !== undefined && hov.upperBound !== undefined
+              ? ` (95% CI: ${hov.lowerBound.toLocaleString()} – ${hov.upperBound.toLocaleString()})`
+              : ''}
+          </span>
+        )}
+      </div>
+    </div>
+  );
+};
+

@@ -259,3 +259,110 @@ class SmartPromptAPIClient:
         if 'filename="' in disposition:
             filename = disposition.split('filename="', 1)[1].split('"', 1)[0]
         return content, filename
+
+    def run_nl_query(
+        self,
+        dataset_id: str,
+        question: str,
+        previous_context: dict[str, Any] | None = None,
+        chart_type_override: str | None = None,
+        use_online_llm: bool = False,
+    ) -> dict[str, Any]:
+        return self._request(
+            "POST",
+            "/api/analysis/nl-query",
+            json_payload={
+                "dataset_id": dataset_id,
+                "question": question,
+                "previous_context": previous_context,
+                "chart_type_override": chart_type_override,
+                "use_online_llm": use_online_llm,
+            },
+        )
+
+    def get_business_insights(
+        self,
+        dataset_id: str,
+        use_online_llm: bool = False,
+    ) -> dict[str, Any]:
+        return self._request(
+            "POST",
+            "/api/analysis/insights",
+            json_payload={"dataset_id": dataset_id, "use_online_llm": use_online_llm},
+        )
+
+    def run_advanced_statistics(
+        self,
+        dataset_id: str,
+        group_column: str | None = None,
+        metric_column: str | None = None,
+    ) -> dict[str, Any]:
+        return self._request(
+            "POST",
+            "/api/analysis/statistics",
+            json_payload={
+                "dataset_id": dataset_id,
+                "group_column": group_column,
+                "metric_column": metric_column,
+            },
+        )
+
+    def get_ml_suitability(self, dataset_id: str) -> dict[str, Any]:
+        return self._request(
+            "POST",
+            "/api/ml/suitability",
+            json_payload={"dataset_id": dataset_id},
+        )
+
+    def run_predictive_model(
+        self,
+        dataset_id: str,
+        task_type: str,
+        target_column: str | None = None,
+        feature_columns: list[str] | None = None,
+        date_column: str | None = None,
+        forecast_horizon: int = 3,
+    ) -> dict[str, Any]:
+        return self._request(
+            "POST",
+            "/api/ml/predict",
+            json_payload={
+                "dataset_id": dataset_id,
+                "task_type": task_type,
+                "target_column": target_column,
+                "feature_columns": feature_columns,
+                "date_column": date_column,
+                "forecast_horizon": forecast_horizon,
+            },
+        )
+
+    def recommend_visualizations(
+        self,
+        dataset_id: str,
+        analytical_intent: str | None = None,
+    ) -> dict[str, Any]:
+        return self._request(
+            "POST",
+            "/api/visualization/recommend",
+            json_payload={
+                "dataset_id": dataset_id,
+                "analytical_intent": analytical_intent,
+            },
+        )
+
+    def validate_ai_answer(
+        self,
+        dataset_id: str,
+        ai_text: str,
+        reference_metrics: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        return self._request(
+            "POST",
+            "/api/analysis/validate-answer",
+            json_payload={
+                "dataset_id": dataset_id,
+                "ai_text": ai_text,
+                "reference_metrics": reference_metrics,
+            },
+        )
+

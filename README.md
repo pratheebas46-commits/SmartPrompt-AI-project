@@ -1,5 +1,3 @@
-# SmartPrompt AI project
-AI powered data analytics and prompt optimization platform
 # SmartPrompt AI: A Dataset-Aware, Self-Validating Intelligent Data Analyst
 
 SmartPrompt AI is an intermediate-level Python AI/ML and data analytics platform that accepts CSV and Excel datasets, detects analytical intent from natural-language questions, optimizes prompts using dataset schema context, scores prompt quality using Scikit-learn, performs deterministic exploratory data analysis, detects multivariate anomalies with Isolation Forest, cross-validates results against raw data calculations, and delivers interactive Plotly visualizations and CSV/PDF reports through a FastAPI + Streamlit architecture.
@@ -117,3 +115,5 @@ SmartPrompt AI is an intermediate-level Python AI/ML and data analytics platform
    ```bash
    pytest tests/ -v
    ```
+
+For online cloud deployment and Docker instructions, see [`DEPLOYMENT.md`](./DEPLOYMENT.md).

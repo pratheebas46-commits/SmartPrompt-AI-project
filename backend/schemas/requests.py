@@ -158,3 +158,53 @@ class LoginRequest(BaseModel):
 
     identifier: str = Field(..., min_length=1, description="Username or email address.")
     password: str = Field(..., min_length=1)
+
+
+class NaturalLanguageQueryRequest(DatasetSourceMixin):
+    """Request payload for POST /api/analysis/nl-query."""
+
+    question: str = Field(..., min_length=1, max_length=1000)
+    previous_context: dict[str, Any] | None = Field(default=None)
+    chart_type_override: str | None = Field(default=None)
+    use_online_llm: bool = Field(default=False)
+
+
+class BusinessInsightsRequest(DatasetSourceMixin):
+    """Request payload for POST /api/analysis/insights."""
+
+    use_online_llm: bool = Field(default=False)
+
+
+class AdvancedStatisticsRequest(DatasetSourceMixin):
+    """Request payload for POST /api/analysis/statistics."""
+
+    group_column: str | None = Field(default=None)
+    metric_column: str | None = Field(default=None)
+
+
+class PredictiveSuitabilityRequest(DatasetSourceMixin):
+    """Request payload for POST /api/ml/suitability."""
+
+
+class PredictiveModelRequest(DatasetSourceMixin):
+    """Request payload for POST /api/ml/predict."""
+
+    task_type: str = Field(default="regression", description="'regression', 'classification', or 'forecasting'.")
+    target_column: str | None = Field(default=None)
+    feature_columns: list[str] | None = Field(default=None)
+    date_column: str | None = Field(default=None)
+    forecast_horizon: int = Field(default=3, ge=1, le=12)
+
+
+class VisualizationRecommendRequest(DatasetSourceMixin):
+    """Request payload for POST /api/visualization/recommend."""
+
+    analytical_intent: str | None = Field(default=None)
+
+
+class ValidateAiAnswerRequest(DatasetSourceMixin):
+    """Request payload for POST /api/analysis/validate-answer."""
+
+    ai_text: str = Field(..., min_length=1, max_length=10000)
+    reference_metrics: dict[str, Any] | None = Field(default=None)
+
