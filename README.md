@@ -115,5 +115,12 @@ SmartPrompt AI is an intermediate-level Python AI/ML and data analytics platform
    ```bash
    pytest tests/ -v
    ```
+    HEAD
+   
 
 For online cloud deployment and Docker instructions, see [`DEPLOYMENT.md`](./DEPLOYMENT.md).
+=======
+  Demo Link = "https://smartprompt-ai-frontend.onrender.com" (frontend)
+               "https://smartprompt-ai-backend.onrender.com" (backend) 
+ 
+>>>>>>> 96db5053c464ec0c62c6c4e2eb659850f3fa795f
